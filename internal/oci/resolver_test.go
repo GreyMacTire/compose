@@ -28,15 +28,17 @@ import (
 	"github.com/containerd/errdefs"
 	"github.com/distribution/reference"
 	"github.com/docker/cli/cli/config/configfile"
+	clitypes "github.com/docker/cli/cli/config/types"
 	"github.com/opencontainers/go-digest"
 	spec "github.com/opencontainers/image-spec/specs-go/v1"
 	"gotest.tools/v3/assert"
+
+	"github.com/docker/compose/v5/internal/registry"
 )
 
 // recordingRoundTripper counts RoundTrip invocations on a delegate so tests
 // can verify a supplied transport is actually used by the resolver. It also
-// tracks token-endpoint calls separately so tests can assert the authorizer's
-// token fetch goes through the same transport.
+// tracks token-endpoint calls separately to detect unexpected authentication.
 type recordingRoundTripper struct {
 	delegate  http.RoundTripper
 	calls     atomic.Int32
@@ -77,35 +79,47 @@ func TestNewResolver_UsesProvidedTransport(t *testing.T) {
 		"resolver did not invoke the supplied transport — wiring is broken")
 }
 
-// TestNewResolver_AuthorizerUsesProvidedTransport guards that the docker
-// authorizer's token fetch goes through the supplied transport, not
-// http.DefaultClient.
-func TestNewResolver_AuthorizerUsesProvidedTransport(t *testing.T) {
-	var server *httptest.Server
-	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if strings.HasSuffix(r.URL.Path, "/token") {
-			_, _ = w.Write([]byte(`{"token":"fake","access_token":"fake","expires_in":300}`))
-			return
-		}
-		if r.Header.Get("Authorization") == "" {
-			w.Header().Set("Www-Authenticate", `Bearer realm="`+server.URL+`/token",service="test"`)
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		// Authenticated retry — fail fast, we only care the auth dance went
-		// through the supplied transport.
-		w.WriteHeader(http.StatusNotFound)
-	}))
-	t.Cleanup(server.Close)
+func TestNewResolver_NoRegistryAuth(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		auth clitypes.AuthConfig
+	}{
+		{"Basic", clitypes.AuthConfig{Username: "test", Password: "test"}},
+		{"Bearer", clitypes.AuthConfig{IdentityToken: "test"}},
+		{"AnonymousBearer", clitypes.AuthConfig{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var lookups atomic.Int32
+			creds := registry.AuthProviderFunc(func(string) (clitypes.AuthConfig, error) {
+				lookups.Add(1)
+				return tc.auth, nil
+			})
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/token" || r.Header.Get("Authorization") != "" {
+					t.Errorf("unexpected authentication request to %s", r.URL.Path)
+					w.WriteHeader(http.StatusForbidden)
+					return
+				}
+				challenge := `Bearer realm="http://` + r.Host + `/token",service="test"`
+				if tc.name == "Basic" {
+					challenge = `Basic realm="test"`
+				}
+				w.Header().Set("WWW-Authenticate", challenge)
+				w.WriteHeader(http.StatusUnauthorized)
+			}))
+			t.Cleanup(server.Close)
 
-	host := server.Listener.Addr().String()
-	rec := &recordingRoundTripper{delegate: &http.Transport{}}
-
-	resolver := NewResolver(&configfile.ConfigFile{}, rec, host)
-	_, _, _ = resolver.Resolve(t.Context(), host+"/test/image:latest")
-
-	assert.Assert(t, rec.authCalls.Load() > 0,
-		"authorizer token fetch did not go through the supplied transport (bypassed via http.DefaultClient)")
+			host := server.Listener.Addr().String()
+			rec := &recordingRoundTripper{delegate: &http.Transport{}}
+			resolver := NewResolver(creds, rec, host)
+			_, _, err := resolver.Resolve(t.Context(), host+"/test/image:latest")
+			t.Logf("requests=%d credential lookups=%d token requests=%d", rec.calls.Load(), lookups.Load(), rec.authCalls.Load())
+			assert.ErrorContains(t, err, "401")
+			assert.Equal(t, rec.calls.Load(), int32(1))
+			assert.Equal(t, lookups.Load(), int32(0))
+			assert.Equal(t, rec.authCalls.Load(), int32(0))
+		})
+	}
 }
 
 func TestNewResolver_NilTransportIsValid(t *testing.T) {

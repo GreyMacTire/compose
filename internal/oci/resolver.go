@@ -37,11 +37,8 @@ import (
 	"github.com/docker/compose/v5/internal/registry"
 )
 
-// NewResolver sets up an OCI Resolver using credentials to provide registry
-// credentials. When transport is non-nil it is used as the HTTP
-// transport for both registry calls and the authorizer's token fetches
-// (e.g. to route both through Docker Desktop's PAC-aware proxy); nil falls
-// back to containerd's default transport.
+// NewResolver creates an OCI resolver without registry authentication.
+// A nil transport uses containerd's default HTTP transport.
 func NewResolver(credentials registry.AuthProvider, transport http.RoundTripper, insecureRegistries ...string) remotes.Resolver {
 	authOpts := []docker.AuthorizerOpt{
 		docker.WithAuthCreds(func(host string) (string, string, error) {
@@ -60,11 +57,14 @@ func NewResolver(credentials registry.AuthProvider, transport http.RoundTripper,
 		authOpts = append(authOpts, docker.WithAuthClient(&http.Client{Transport: transport}))
 	}
 	opts := []docker.RegistryOpt{
-		docker.WithAuthorizer(docker.NewDockerAuthorizer(authOpts...)),
 		docker.WithPlainHTTP(func(domain string) (bool, error) {
 			// Should be used for testing **only**
 			return slices.Contains(insecureRegistries, domain), nil
 		}),
+	}
+	const enableOCIAuth = false
+	if enableOCIAuth {
+		opts = append(opts, docker.WithAuthorizer(docker.NewDockerAuthorizer(authOpts...)))
 	}
 	if transport != nil {
 		opts = append(opts, docker.WithClient(&http.Client{Transport: transport}))

@@ -3,17 +3,20 @@
 set -u
 
 usage() {
-    printf 'Запуск: %s [--trace] [--podman] [путь-к-docker-compose]\n' "$0"
+    printf 'Запуск: %s [--trace] [--podman] [--oci-auth] [путь-к-docker-compose]\n' "$0"
     printf '%s\n' '  --trace   Проверять IP-вызовы через strace при ожидаемом отказе.' \
+                  '  --oci-auth  Проверить исходники OCI через go test с локальным реестром.' \
                   '  --podman  Проверить API rootless Podman командой ps.'
 }
 
 trace=()
 podman=0
+oci_auth=0
 while (( $# )); do
     case $1 in
         --trace) trace=(strace -f -qq -e signal=none -e trace=connect,sendto,sendmsg,sendmmsg) ;;
         --podman) podman=1 ;;
+        --oci-auth) oci_auth=1 ;;
         -h|--help) usage; exit 0 ;;
         -*) usage >&2; exit 2 ;;
         *) break ;;
@@ -23,6 +26,11 @@ done
 if (( $# > 1 )); then usage >&2; exit 2; fi
 if (( ${#trace[@]} )) && ! command -v strace >/dev/null; then
     printf 'Для --trace нужен strace.\n' >&2
+    exit 2
+fi
+
+if (( oci_auth )) && ! command -v go >/dev/null; then
+    printf 'Для --oci-auth нужен Go в PATH.\n' >&2
     exit 2
 fi
 
@@ -60,6 +68,11 @@ expect_block() {
     shift 3
     output=$("${trace[@]}" "${compose[@]}" "$@" <<< "$input" 2>&1)
     rc=$?
+    # strace иногда дописывает при завершении потока строку без имени системного вызова.
+    local detached='^\[pid +[0-9]+\] +[?]{3}\( <detached [.]{3}>$'
+    while (( ${#trace[@]} )) && [[ $output == *$'\n'* && ${output##*$'\n'} =~ $detached ]]; do
+        output=${output%$'\n'*}
+    done
     if (( rc == 1 )) && [[ $output == "$message" ]]; then
         pass_case "$name"
     else
@@ -129,8 +142,31 @@ test_publish() {
     expect_block '04.01  publish --app' "$error" '' "${cmd[@]}" --app "$repo"
 }
 
+# CLI отклоняет команды до обращения к реестру. Проверяем сам клиент из исходников.
+test_oci_auth() {
+    if (( ! oci_auth )); then
+        printf 'SKIP  05  Авторизация OCI (для проверки добавьте --oci-auth)\n'
+        return
+    fi
+    local test=TestNewResolver_NoRegistryAuth output rc mode
+    output=$(cd -- "$script_dir" && GOPROXY=off GOTOOLCHAIN=local go test -count=1 -v -run "^$test$" ./internal/oci 2>&1)
+    rc=$?
+    if (( rc != 0 )); then
+        fail_case '05  Авторизация OCI (исходники)' "$rc" "$output"
+        return
+    fi
+    for mode in Basic Bearer AnonymousBearer; do
+        if [[ $output == *"--- PASS: $test/$mode "* ]]; then
+            pass_case "05  OCI $mode без авторизации (исходники)"
+        else
+            fail_case "05  Не выполнен тест $mode" "$rc" "$output"
+        fi
+    done
+}
+
 control_checks
 test_oci_config
 test_publish
+test_oci_auth
 printf 'Пройдено: %d, ошибок: %d\n' "$passed" "$failed"
 (( failed == 0 ))
