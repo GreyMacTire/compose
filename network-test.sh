@@ -164,9 +164,32 @@ test_oci_auth() {
     done
 }
 
+# Для № 6 и 7 проверяем классический сборщик. BuildKit учитывается отдельно в № 12.
+expect_build_block() {
+    DOCKER_BUILDKIT=0 expect_block "$1" "$2" "services: {demo: {build: {context: '$3'}}}" --progress quiet -f - build
+}
+
+test_http_context() {
+    local error='building from remote HTTP(S) context is disabled'
+    expect_build_block '06.01  Архив по HTTP' "$error" 'http://127.0.0.1:1/context.tar.gz'
+    expect_build_block '06.02  Архив по HTTPS' "$error" 'https://127.0.0.1:1/context.tar.gz'
+    expect_build_block '06.03  Dockerfile по HTTPS' "$error" 'https://127.0.0.1:1/Dockerfile'
+}
+
+test_git_context() {
+    local error='building from Git context is disabled'
+    expect_build_block '07.01  Git по HTTP' "$error" 'http://127.0.0.1:1/demo.git'
+    expect_build_block '07.02  Git по HTTPS с веткой и каталогом' "$error" 'https://127.0.0.1:1/demo.git#main:app'
+    expect_build_block '07.03  Протокол git://' "$error" 'git://127.0.0.1:1/demo.git'
+    GIT_SSH_COMMAND='ssh -F /dev/null -o BatchMode=yes -p 1' \
+        expect_build_block '07.04  Git по SSH' "$error" 'git@127.0.0.1:demo.git'
+}
+
 control_checks
 test_oci_config
 test_publish
 test_oci_auth
+test_http_context
+test_git_context
 printf 'Пройдено: %d, ошибок: %d\n' "$passed" "$failed"
 (( failed == 0 ))

@@ -257,6 +257,14 @@ func prepareClassicBuildContext(specifiedContext, dockerfileName string, progBuf
 		return nil, err
 	}
 
+	if contextType == build.ContextTypeRemote {
+		return nil, errors.New("building from remote HTTP(S) context is disabled")
+	}
+
+	if contextType == build.ContextTypeGit {
+		return nil, errors.New("building from Git context is disabled")
+	}
+
 	bctx := &classicBuildContext{cleanup: func() {}}
 	switch contextType {
 	case build.ContextTypeStdin:
