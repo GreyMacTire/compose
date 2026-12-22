@@ -1,0 +1,115 @@
+#!/bin/bash
+# Проверки по номерам из network.md. Запускать после сборки.
+set -u
+
+usage() {
+    printf 'Запуск: %s [--trace] [--podman] [путь-к-docker-compose]\n' "$0"
+    printf '%s\n' '  --trace   Проверять IP-вызовы через strace при ожидаемом отказе.' \
+                  '  --podman  Проверить API rootless Podman командой ps.'
+}
+
+trace=()
+podman=0
+while (( $# )); do
+    case $1 in
+        --trace) trace=(strace -f -qq -e signal=none -e trace=connect,sendto,sendmsg,sendmmsg) ;;
+        --podman) podman=1 ;;
+        -h|--help) usage; exit 0 ;;
+        -*) usage >&2; exit 2 ;;
+        *) break ;;
+    esac
+    shift
+done
+if (( $# > 1 )); then usage >&2; exit 2; fi
+if (( ${#trace[@]} )) && ! command -v strace >/dev/null; then
+    printf 'Для --trace нужен strace.\n' >&2
+    exit 2
+fi
+
+script_dir=${BASH_SOURCE[0]%/*}
+[[ $script_dir != "${BASH_SOURCE[0]}" ]] || script_dir=.
+binary=${1:-"$script_dir/bin/build/docker-compose"}
+if [[ ! -f $binary || ! -x $binary ]]; then
+    printf 'Нет исполняемого файла %s\n' "$binary" >&2
+    exit 2
+fi
+
+# Исключаем настройки проекта, внешние прокси, удалённый движок и телеметрию.
+unset "${!COMPOSE_@}" "${!OTEL_@}" "${!DOCKER_@}"
+unset HTTP_PROXY HTTPS_PROXY ALL_PROXY http_proxy https_proxy all_proxy
+socket=${XDG_RUNTIME_DIR:-/run/user/$UID}/podman/podman.sock
+export DOCKER_HOST="unix://$socket" DOCKER_CONFIG=/dev
+compose=("$binary" --env-file /dev/null -p "compose-network-test-$$")
+printf 'Бинарник: %s\n' "$binary"
+"$binary" version || exit 2
+passed=0
+failed=0
+
+pass_case() {
+    printf 'OK    %s\n' "$1"
+    ((passed+=1))
+}
+fail_case() {
+    printf 'FAIL  %s (код %s)\n%s\n' "$1" "$2" "$3" >&2
+    ((failed+=1))
+}
+
+# Одной ошибки недостаточно: недоступный реестр не означает, что запрет работает.
+expect_block() {
+    local name=$1 message=$2 input=$3 output rc
+    shift 3
+    output=$("${trace[@]}" "${compose[@]}" "$@" <<< "$input" 2>&1)
+    rc=$?
+    if (( rc == 1 )) && [[ $output == "$message" ]]; then
+        pass_case "$name"
+    else
+        fail_case "$name" "$rc" "$output"
+    fi
+}
+
+control_checks() {
+    local yaml='services: {demo: {image: localhost/demo:1, pull_policy: never}}' output rc
+    output=$("${compose[@]}" -f - config --services <<< "$yaml" 2>&1)
+    rc=$?
+    if (( rc == 0 )) && [[ $output == demo ]]; then
+        pass_case 'Локальная конфигурация'
+    else
+        fail_case 'Локальная конфигурация' "$rc" "$output"
+    fi
+    if (( podman )); then
+        output=$("${compose[@]}" -f - ps --quiet <<< "$yaml" 2>&1)
+        rc=$?
+        if (( rc == 0 )); then
+            pass_case "Podman API ($socket)"
+        else
+            fail_case 'Podman API' "$rc" "$output"
+        fi
+    fi
+}
+
+test_oci_config() {
+    # Даже исходная сборка получит только адрес обратной петли.
+    local repo='oci://127.0.0.1:1/test' ref digest
+    local error='loading Compose configuration from OCI is disabled'
+    ref="$repo:3.2.1"
+    printf -v digest '%064d' 1
+    expect_block '01.01  -f по тегу' "$error" '' -f "$ref" config
+    expect_block '01.02  --file по digest' "$error" '' --file "$repo@sha256:$digest" config
+    expect_block '01.03  config --no-interpolate' "$error" '' -f "$ref" config --no-interpolate
+    expect_block '01.04  Второй файл -f' "$error" 'services: {}' -f - -f "$ref" config
+    expect_block '01.05  include' "$error" "include: [\"$ref\"]" -f - config
+    expect_block '01.06  extends.file' "$error" \
+        "services: {demo: {extends: {file: \"$ref\", service: base}}}" -f - config
+    COMPOSE_FILE="$ref" COMPOSE_PATH_SEPARATOR=';' \
+        expect_block '01.07  COMPOSE_FILE' "$error" '' config
+    COMPOSE_EXPERIMENTAL_OCI_REMOTE=true \
+        expect_block '01.08  Попытка включения через окружение' "$error" '' -f "$ref" config
+    OCI_TEST_REF="$ref" \
+        expect_block '01.09  Подстановка адреса в include' "$error" 'include: ["${OCI_TEST_REF}"]' -f - config
+    expect_block '01.10  Загрузка проекта для pull' "$error" '' -f "$ref" pull
+}
+
+control_checks
+test_oci_config
+printf 'Пройдено: %d, ошибок: %d\n' "$passed" "$failed"
+(( failed == 0 ))

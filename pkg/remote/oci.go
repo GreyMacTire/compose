@@ -87,6 +87,7 @@ func ociRemoteLoaderEnabled() (bool, error) {
 
 func NewOCIRemoteLoader(dockerCli command.Cli, offline bool, options api.OCIOptions) loader.ResourceLoader {
 	return &ociRemoteLoader{
+		blockedByPolicy:    true,
 		dockerCli:          dockerCli,
 		offline:            offline,
 		known:              map[string]string{},
@@ -95,6 +96,7 @@ func NewOCIRemoteLoader(dockerCli command.Cli, offline bool, options api.OCIOpti
 }
 
 type ociRemoteLoader struct {
+	blockedByPolicy    bool
 	dockerCli          command.Cli
 	offline            bool
 	known              map[string]string
@@ -128,6 +130,10 @@ func (g *ociRemoteLoader) Accept(path string) bool {
 }
 
 func (g *ociRemoteLoader) Load(ctx context.Context, path string) (string, error) {
+	if g.blockedByPolicy {
+		return "", errors.New("loading Compose configuration from OCI is disabled")
+	}
+
 	enabled, err := ociRemoteLoaderEnabled()
 	if err != nil {
 		return "", err
