@@ -47,6 +47,9 @@ func publishCommand(p *ProjectOptions, dockerCli command.Cli, backendOptions *Ba
 	cmd := &cobra.Command{
 		Use:   "publish [OPTIONS] REPOSITORY[:TAG]",
 		Short: "Publish compose application",
+		PreRunE: func(*cobra.Command, []string) error {
+			return errors.New("publishing Compose configuration is disabled")
+		},
 		RunE: Adapt(func(ctx context.Context, args []string) error {
 			return runPublish(ctx, dockerCli, backendOptions, opts, args[0])
 		}),

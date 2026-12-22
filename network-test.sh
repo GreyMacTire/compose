@@ -109,7 +109,28 @@ test_oci_config() {
     expect_block '01.10  Загрузка проекта для pull' "$error" '' -f "$ref" pull
 }
 
+test_publish() {
+    # publish повторно открывает YAML по имени. Все адреса указывают на этот хост.
+    local file="$script_dir/internal/publish/testdata/network-test.yaml"
+    local repo='127.0.0.1:1/project:1'
+    local error='publishing Compose configuration is disabled'
+    if [[ ! -r $file ]]; then
+        printf 'Нет тестовой конфигурации %s\n' "$file" >&2
+        exit 2
+    fi
+    local -a cmd=(-f "$file" publish)
+    expect_block '03.01  publish' "$error" '' "${cmd[@]}" "$repo"
+    expect_block '03.02  publish --yes' "$error" '' "${cmd[@]}" --yes "$repo"
+    expect_block '03.03  publish --with-env' "$error" '' "${cmd[@]}" --with-env "$repo"
+    expect_block '03.04  publish --resolve-image-digests' "$error" '' "${cmd[@]}" --resolve-image-digests "$repo"
+    expect_block '03.05  publish --oci-version 1.0' "$error" '' "${cmd[@]}" --oci-version 1.0 "$repo"
+    expect_block '03.06  publish --insecure-registry' "$error" '' "${cmd[@]}" --insecure-registry "$repo"
+    expect_block '03.07  publish --dry-run' "$error" '' "${cmd[@]}" --dry-run "$repo"
+    expect_block '04.01  publish --app' "$error" '' "${cmd[@]}" --app "$repo"
+}
+
 control_checks
 test_oci_config
+test_publish
 printf 'Пройдено: %d, ошибок: %d\n' "$passed" "$failed"
 (( failed == 0 ))
