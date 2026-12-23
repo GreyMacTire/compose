@@ -4,7 +4,7 @@ set -u
 
 usage() {
     printf 'Запуск: %s [--trace] [--podman] [--oci-auth] [путь-к-docker-compose]\n' "$0"
-    printf '%s\n' '  --trace   Проверять IP-вызовы через strace при ожидаемом отказе.' \
+    printf '%s\n' '  --trace   Проверять сетевые вызовы через strace, включая телеметрию (№ 8).' \
                   '  --oci-auth  Проверить исходники OCI через go test с локальным реестром.' \
                   '  --podman  Проверить API rootless Podman командой ps.'
 }
@@ -64,8 +64,12 @@ fail_case() {
 
 # Одной ошибки недостаточно: недоступный реестр не означает, что запрет работает.
 expect_block() {
-    local name=$1 message=$2 input=$3 output rc
-    shift 3
+    expect_result 1 "$@"
+}
+
+expect_result() {
+    local expected_rc=$1 name=$2 message=$3 input=$4 output rc
+    shift 4
     output=$("${trace[@]}" "${compose[@]}" "$@" <<< "$input" 2>&1)
     rc=$?
     # strace иногда дописывает при завершении потока строку без имени системного вызова.
@@ -73,7 +77,7 @@ expect_block() {
     while (( ${#trace[@]} )) && [[ $output == *$'\n'* && ${output##*$'\n'} =~ $detached ]]; do
         output=${output%$'\n'*}
     done
-    if (( rc == 1 )) && [[ $output == "$message" ]]; then
+    if (( rc == expected_rc )) && [[ $output == "$message" ]]; then
         pass_case "$name"
     else
         fail_case "$name" "$rc" "$output"
@@ -185,11 +189,31 @@ test_git_context() {
         expect_build_block '07.04  Git по SSH' "$error" 'git@127.0.0.1:demo.git'
 }
 
+test_telemetry() {
+    if (( ! ${#trace[@]} )); then
+        printf 'SKIP  08  Телеметрия OpenTelemetry (для проверки добавьте --trace)\n'
+        return
+    fi
+    local url='http://127.0.0.1:1' yaml='services: {demo: {image: localhost/demo:1}}'
+    OTEL_EXPORTER_OTLP_ENDPOINT="$url" \
+        expect_result 0 '08.01  Общий адрес OTLP' demo "$yaml" -f - config --services
+    OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="$url" \
+        expect_result 0 '08.02  Адрес трассировок' demo "$yaml" -f - config --services
+    OTEL_EXPORTER_OTLP_ENDPOINT="$url" OTEL_EXPORTER_OTLP_TRACES_ENDPOINT='http://127.0.0.1:2' \
+        expect_result 0 '08.03  Оба адреса OTLP' demo "$yaml" -f - config --services
+    OTEL_EXPORTER_OTLP_ENDPOINT="$url" \
+        expect_result 1 '08.04  Ошибка в конфигурации' 'services must be a mapping' 'services: []' -f - config
+    OTEL_EXPORTER_OTLP_ENDPOINT="$url" \
+        expect_result 0 '08.05  Локальный проект' '127.0.0.1:1/demo:1' '' \
+            -f "$script_dir/internal/publish/testdata/network-test.yaml" config --images
+}
+
 control_checks
 test_oci_config
 test_publish
 test_oci_auth
 test_http_context
 test_git_context
+test_telemetry
 printf 'Пройдено: %d, ошибок: %d\n' "$passed" "$failed"
 (( failed == 0 ))

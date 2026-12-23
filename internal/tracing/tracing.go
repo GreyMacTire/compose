@@ -138,6 +138,11 @@ func traceClientFromEnv() (otlptrace.Client, envMap) {
 		return nil, nil
 	}
 
+	const enableExternalTelemetry = false
+	if !enableExternalTelemetry {
+		return nil, otelEnv
+	}
+
 	client := otlptracegrpc.NewClient()
 	return client, otelEnv
 }
