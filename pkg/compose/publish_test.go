@@ -68,12 +68,12 @@ func TestPublishBackendWiring(t *testing.T) {
 		assert.Assert(t, asDefault)
 	})
 
-	t.Run("push reaches the unexported push with its options", func(t *testing.T) {
+	t.Run("publish cannot push service images", func(t *testing.T) {
 		project := &types.Project{Services: types.Services{"web": {Name: "web"}}}
 
 		err := b.Push(t.Context(), project, compose.PushOptions{ImageMandatory: true})
 
-		assert.ErrorContains(t, err, "mandatory")
+		assert.Error(t, err, "pushing service images is disabled")
 		// publish already runs inside the "publish" bracket: the public Push
 		// would open a second, "push" one.
 		assert.Equal(t, len(events.entries), 0, "unexpected events: %v", events.entries)

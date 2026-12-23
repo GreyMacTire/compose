@@ -138,6 +138,7 @@ func TestPullRequiredImagesUsesContentDigest(t *testing.T) {
 	mockCtrl := gomock.NewController(t)
 	defer mockCtrl.Finish()
 	mockAPI, tested := newTestComposeService(t, mockCtrl, "1.48")
+	tested.allowImagePull = true
 
 	ref := "foo:1@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	// two services pull the same image (e.g. for different platforms): the

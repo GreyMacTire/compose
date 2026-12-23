@@ -6,7 +6,7 @@ usage() {
     printf 'Запуск: %s [--trace] [--podman] [--oci-auth] [путь-к-docker-compose]\n' "$0"
     printf '%s\n' '  --trace   Проверять сетевые вызовы через strace, включая телеметрию (№ 8).' \
                   '  --oci-auth  Проверить исходники OCI через go test с локальным реестром.' \
-                  '  --podman  Проверить API rootless Podman командой ps.'
+                  '  --podman  Проверить API rootless Podman и автоматическую загрузку образов.'
 }
 
 trace=()
@@ -232,6 +232,34 @@ test_telemetry() {
             -f "$script_dir/internal/publish/testdata/network-test.yaml" config --images
 }
 
+test_pull() {
+    local yaml='services: {demo: {image: "127.0.0.1:1/demo:latest", network_mode: none}}'
+    local build='services: {demo: {build: .}}'
+    local error='pulling service images is disabled' build_error='pulling build images is disabled'
+    expect_block '09.01  pull --policy missing' "$error" "$yaml" -f - pull --policy missing
+    expect_block '09.02  pull --policy always' "$error" "$yaml" -f - pull --policy always --ignore-pull-failures
+    DOCKER_BUILDKIT=0 expect_block '09.03  build --pull' "$build_error" "$build" -f - build --pull
+    DOCKER_BUILDKIT=1 expect_block '09.04  build.pull' "$build_error" \
+        'services: {demo: {build: {context: ., pull: true}}}' -f - build
+    if (( podman )); then
+        # Движок нужен для проверки локальных образов. Разрешаем его Unix-сокет.
+        local -a trace=()
+        expect_block '09.05  --dry-run pull' "$error" "$yaml" --dry-run -f - pull
+        expect_block '09.06  create без образа' "$error" "$yaml" --progress quiet -f - create --no-build
+        expect_block '09.07  up --pull always' "$error" "$yaml" --progress quiet -f - up --no-build --pull always -d
+        expect_block '09.08  run --pull always' "$error" "$yaml" --progress quiet -f - run --rm --no-deps --pull always demo true
+    fi
+}
+
+test_push() {
+    local yaml='services: {demo: {image: "127.0.0.1:1/demo:1", build: .}}'
+    local error='pushing service images is disabled'
+    expect_block '10.01  push' "$error" "$yaml" -f - push demo
+    expect_block '10.02  push --ignore-missing' "$error" "$yaml" -f - push -q --ignore-missing
+    DOCKER_BUILDKIT=0 expect_block '10.03  build --push (classic)' "$error" "$yaml" -f - build --push
+    DOCKER_BUILDKIT=1 expect_block '10.04  build --push (BuildKit)' "$error" "$yaml" -f - build --push
+}
+
 control_checks
 test_oci_config
 test_git_config
@@ -240,5 +268,7 @@ test_oci_auth
 test_http_context
 test_git_context
 test_telemetry
+test_pull
+test_push
 printf 'Пройдено: %d, ошибок: %d\n' "$passed" "$failed"
 (( failed == 0 ))

@@ -18,6 +18,7 @@ package compose
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -44,6 +45,9 @@ func (s *composeService) Push(ctx context.Context, project *types.Project, optio
 }
 
 func (s *composeService) push(ctx context.Context, project *types.Project, options api.PushOptions) error {
+	if !s.allowImagePush {
+		return errors.New("pushing service images is disabled")
+	}
 	eg, ctx := concurrency.NewErrgroup(ctx, s.maxConcurrency)
 
 	for _, service := range project.Services {

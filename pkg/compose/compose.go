@@ -243,6 +243,10 @@ type composeService struct {
 	maxConcurrency int
 	dryRun         bool
 
+	// Only enabled by tests with a mock engine.
+	allowImagePull bool
+	allowImagePush bool
+
 	auth registry.AuthProvider
 
 	runtimeAPIVersion runtimeVersionCache

@@ -61,7 +61,9 @@ const (
 // configs lazily, which concurrent pushes would race on (a loaded config file has them initialized).
 func newPushTestService(t *testing.T, events api.EventProcessor) (*composeService, *mocks.MockAPIClient) {
 	t.Helper()
-	return newTestService(t, WithEventProcessor(events), WithMaxConcurrency(1))
+	svc, engine := newTestService(t, WithEventProcessor(events), WithMaxConcurrency(1))
+	svc.allowImagePush = true
+	return svc, engine
 }
 
 func pushProject() *types.Project {
@@ -146,7 +148,7 @@ func TestPushIgnoreMissingInDryRun(t *testing.T) {
 	cli.EXPECT().Client().Return(dryRunClient).AnyTimes()
 
 	events := &recordingEventProcessor{}
-	svc := &composeService{dockerCli: cli, dryRun: true, events: events, maxConcurrency: 1}
+	svc := &composeService{dockerCli: cli, dryRun: true, events: events, maxConcurrency: 1, allowImagePush: true}
 
 	for _, tag := range []string{"registry.example.com/app:absent", "registry.example.com/app:absent-extra"} {
 		engine.EXPECT().ImageInspect(gomock.Any(), tag).Return(client.ImageInspectResult{}, errdefs.ErrNotFound)

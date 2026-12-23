@@ -71,6 +71,7 @@ func TestPrepareRunPullStaysInsideRunOperation(t *testing.T) {
 	svc, err := NewComposeService(cli, WithEventProcessor(rec))
 	assert.NilError(t, err)
 	tested := svc.(*composeService)
+	tested.allowImagePull = true
 	apiClient.EXPECT().Ping(gomock.Any(), client.PingOptions{NegotiateAPIVersion: true}).
 		Return(client.PingResult{APIVersion: "1.48"}, nil).AnyTimes()
 	apiClient.EXPECT().ClientVersion().Return("1.48").AnyTimes()

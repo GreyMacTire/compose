@@ -42,7 +42,12 @@ import (
 	"github.com/docker/compose/v5/pkg/api"
 )
 
+var errImagePullDisabled = errors.New("pulling service images is disabled")
+
 func (s *composeService) Pull(ctx context.Context, project *types.Project, options api.PullOptions) error {
+	if !s.allowImagePull {
+		return errImagePullDisabled
+	}
 	return Run(ctx, func(ctx context.Context) error {
 		return s.pull(ctx, project, options)
 	}, "pull", s.events)
@@ -297,6 +302,9 @@ func getUnwrappedErrorMessage(err error) string {
 }
 
 func (s *composeService) pullServiceImage(ctx context.Context, service types.ServiceConfig, quietPull bool, defaultPlatform string) error {
+	if !s.allowImagePull {
+		return errImagePullDisabled
+	}
 	resource := "Image " + service.Image
 	s.events.On(progress.New(resource, api.Working, api.StatusPulling))
 	ref, err := reference.ParseNormalizedNamed(service.Image)

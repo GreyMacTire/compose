@@ -20,6 +20,7 @@ package build
 
 import (
 	"context"
+	"errors"
 	"os/exec"
 	"strings"
 
@@ -72,6 +73,9 @@ func New(backend Backend) *Service {
 // Build builds the services of the project that have something to build, and returns the digest of each image built by image name.
 // Services whose image is already in localImages are skipped, unless their pull policy is "build".
 func (s *Service) Build(ctx context.Context, project *types.Project, options api.BuildOptions, localImages map[string]api.ImageSummary) (map[string]string, error) {
+	if options.Push {
+		return nil, errors.New("pushing service images is disabled")
+	}
 	imageIDs := map[string]string{}
 	serviceToBuild := types.Services{}
 
@@ -107,6 +111,9 @@ func (s *Service) Build(ctx context.Context, project *types.Project, options api
 		_, localImagePresent := localImages[image]
 		if localImagePresent && service.PullPolicy != types.PullPolicyBuild {
 			return nil
+		}
+		if options.Pull || service.Build.Pull {
+			return errors.New("pulling build images is disabled")
 		}
 		serviceToBuild[serviceName] = *service
 		return nil
