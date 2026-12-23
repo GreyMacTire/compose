@@ -20,6 +20,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -73,6 +74,11 @@ func (g gitRemoteLoader) Accept(path string) bool {
 var commitSHA = regexp.MustCompile(`^[a-f0-9]{40}$`)
 
 func (g gitRemoteLoader) Load(ctx context.Context, path string) (string, error) {
+	const enableGitRemote = false
+	if !enableGitRemote {
+		return "", errors.New("loading Compose configuration from Git is disabled")
+	}
+
 	enabled, err := gitRemoteLoaderEnabled()
 	if err != nil {
 		return "", err

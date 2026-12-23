@@ -123,10 +123,9 @@ func TestGitConcurrentCheckoutsLeaveOneEntry(t *testing.T) {
 	assert.NilError(t, err)
 }
 
-// A directory which an earlier release left at the root of the cache, possibly an
-// interrupted checkout, is not taken for the commit: the loader finds nothing to
-// load offline, and finds the checkout once it is in the directory for Git.
-func TestGitLoaderIgnoresWhatAnEarlierReleaseCached(t *testing.T) {
+// Git configuration remains blocked offline with either cache layout.
+func TestGitLoaderRejectsCachedConfiguration(t *testing.T) {
+	const disabled = "loading Compose configuration from Git is disabled"
 	repo, sha := newGitRepository(t)
 	t.Setenv("XDG_CACHE_HOME", t.TempDir())
 	cache, err := cacheDir()
@@ -137,13 +136,13 @@ func TestGitLoaderIgnoresWhatAnEarlierReleaseCached(t *testing.T) {
 	offline := NewGitRemoteLoader(nil, true)
 
 	local, err := offline.Load(t.Context(), remote)
-	assert.NilError(t, err)
+	assert.Error(t, err, disabled)
 	assert.Equal(t, local, "")
 
 	err = gitRemoteLoader{}.checkout(t.Context(), cache, &gitutil.GitRef{Remote: repo, Ref: sha})
 	assert.NilError(t, err)
 
 	local, err = NewGitRemoteLoader(nil, true).Load(t.Context(), remote)
-	assert.NilError(t, err)
-	assert.Equal(t, local, filepath.Join(gitEntryDir(cache, sha), "compose.yaml"))
+	assert.Error(t, err, disabled)
+	assert.Equal(t, local, "")
 }

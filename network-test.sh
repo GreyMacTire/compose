@@ -126,6 +126,30 @@ test_oci_config() {
     expect_block '01.10  Загрузка проекта для pull' "$error" '' -f "$ref" pull
 }
 
+test_git_config() {
+    local repo='http://127.0.0.1:1/demo.git' ref sha
+    local error='loading Compose configuration from Git is disabled'
+    ref="$repo#main:deploy/compose.yaml"
+    printf -v sha '%040d' 1
+    expect_block '02.01  -f по HTTP' "$error" '' -f "$repo" config
+    expect_block '02.02  HTTPS с веткой и путём' "$error" '' --file "https://127.0.0.1:1/demo.git#main:deploy/compose.yaml" config
+    expect_block '02.03  Протокол git://' "$error" '' -f 'git://127.0.0.1:1/demo.git' config
+    GIT_SSH_COMMAND='ssh -F /dev/null -o BatchMode=yes -p 1' \
+        expect_block '02.04  Git по SSH' "$error" '' -f 'git@127.0.0.1:demo.git' config
+    expect_block '02.05  Полный SHA коммита' "$error" '' -f "$repo#$sha" config
+    expect_block '02.06  Второй файл -f' "$error" 'services: {}' -f - -f "$ref" config
+    expect_block '02.07  include' "$error" "include: ['$ref']" -f - config
+    expect_block '02.08  extends.file' "$error" \
+        "services: {demo: {extends: {file: '$ref', service: base}}}" -f - config
+    COMPOSE_FILE="$ref" COMPOSE_PATH_SEPARATOR=';' \
+        expect_block '02.09  COMPOSE_FILE' "$error" '' config
+    COMPOSE_EXPERIMENTAL_GIT_REMOTE=true \
+        expect_block '02.10  Попытка включения через окружение' "$error" '' -f "$ref" config
+    GIT_TEST_REF="$ref" \
+        expect_block '02.11  Подстановка адреса в include' "$error" 'include: ["${GIT_TEST_REF}"]' -f - config
+    expect_block '02.12  Загрузка проекта для pull' "$error" '' -f "$ref" pull
+}
+
 test_publish() {
     # publish повторно открывает YAML по имени. Все адреса указывают на этот хост.
     local file="$script_dir/internal/publish/testdata/network-test.yaml"
@@ -210,6 +234,7 @@ test_telemetry() {
 
 control_checks
 test_oci_config
+test_git_config
 test_publish
 test_oci_auth
 test_http_context
